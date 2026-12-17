@@ -279,6 +279,35 @@ export default function Page() {
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages.length, pending.length, screen]);
 
+  // Mobile keyboard fix: lock the page in chat mode and size the app to the
+  // visual viewport, so opening the keyboard shrinks only the message area.
+  // The header stays put, the composer sits on the keyboard, no page scroll.
+  useEffect(() => {
+    if (screen !== "chat") return;
+    const root = document.documentElement;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const vv = window.visualViewport;
+    const apply = () => {
+      const h = vv ? vv.height : window.innerHeight;
+      root.style.setProperty("--app-height", `${Math.round(h)}px`);
+      window.scrollTo(0, 0);
+      const el = scrollRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    };
+    apply();
+    vv?.addEventListener("resize", apply);
+    vv?.addEventListener("scroll", apply);
+    window.addEventListener("resize", apply);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      root.style.removeProperty("--app-height");
+      vv?.removeEventListener("resize", apply);
+      vv?.removeEventListener("scroll", apply);
+      window.removeEventListener("resize", apply);
+    };
+  }, [screen]);
+
   // Remember a confirmed friend on this device.
   useEffect(() => {
     if (server?.chat?.friends && server?.partner) {
@@ -420,7 +449,8 @@ export default function Page() {
   );
 
   return (
-    <div className="wrap">
+    <div className={`wrap ${screen === "chat" ? "chat-mode" : ""}`}>
+      {screen !== "chat" && (
       <div className="topbar">
         <div className="brand">
           <LogoTile size={44} />
@@ -436,6 +466,7 @@ export default function Page() {
           <button className="iconbtn" aria-label="Menu" onClick={() => setSheet("mainMenu")}><Menu size={21} /></button>
         </div>
       </div>
+      )}
 
       {netIssue && screen !== "chat" && (
         <div className="banner network" style={{ marginBottom: 12 }}>

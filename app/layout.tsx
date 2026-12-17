@@ -11,6 +11,8 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
+  // Keyboard resizes the layout instead of pushing/scrolling the page.
+  interactiveWidget: "resizes-content",
   themeColor: "#14532d",
 };
 

@@ -341,3 +341,17 @@ body {
   .react-bar button { width: 40px; height: 42px; font-size: 25px; }
   .hero { padding: 24px 18px 20px; }
 }
+
+/* ===== v5: single header bar in chat + mobile keyboard lock ===== */
+html, body { overscroll-behavior: none; }
+/* Chat mode fills exactly the visible screen (keyboard included). */
+.wrap.chat-mode {
+  height: 100dvh;
+  height: var(--app-height, 100dvh);
+  display: flex; flex-direction: column;
+  padding: 10px 10px calc(10px + env(safe-area-inset-bottom));
+  overflow: hidden;
+}
+.wrap.chat-mode .chat-shell { flex: 1; height: auto; min-height: 0; }
+.wrap.chat-mode .messages { min-height: 0; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.wrap.chat-mode .chat-head, .wrap.chat-mode .composer { flex: none; }

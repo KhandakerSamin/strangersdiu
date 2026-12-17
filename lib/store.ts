@@ -112,16 +112,37 @@ export async function saveUser(u: User): Promise<void> {
   mem.users.set(u.id, u);
 }
 
+let onlineCache = { at: 0, value: 0 };
 export async function onlineCount(windowMs: number): Promise<number> {
+  // Cached for 10s per instance: the free Redis tier counts every command.
+  if (Date.now() - onlineCache.at < 10_000) return onlineCache.value;
   const cutoff = Date.now() - windowMs;
   if (usingRedis) {
     const [, count] = await pipeline([
       ["ZREMRANGEBYSCORE", "sd:presence", "-inf", cutoff],
       ["ZCARD", "sd:presence"],
     ]);
-    return Number(count) || 0;
+    onlineCache = { at: Date.now(), value: Number(count) || 0 };
+    return onlineCache.value;
   }
-  return [...mem.users.values()].filter((u: User) => u.lastSeen >= cutoff).length;
+  onlineCache = { at: Date.now(), value: [...mem.users.values()].filter((u: User) => u.lastSeen >= cutoff).length };
+  return onlineCache.value;
+}
+
+// One MGET = one Redis command for several records.
+export async function getChatAndUser(chatId: string | null, userId: string | null): Promise<[Chat | null, User | null]> {
+  if (usingRedis) {
+    const keys = [chatId ? `sd:chat:${chatId}` : "sd:none", userId ? `sd:user:${userId}` : "sd:none"];
+    const raws: (string | null)[] = await redis(["MGET", ...keys]);
+    return [
+      raws[0] ? (JSON.parse(raws[0]) as Chat) : null,
+      raws[1] ? (JSON.parse(raws[1]) as User) : null,
+    ];
+  }
+  return [
+    chatId ? mem.chats.get(chatId) ?? null : null,
+    userId ? mem.users.get(userId) ?? null : null,
+  ];
 }
 
 export async function waitingUsers(limit = 30): Promise<User[]> {

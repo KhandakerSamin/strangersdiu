@@ -277,7 +277,7 @@ export default function Page() {
       // Poll fast only while chatting; slow on home/idle and in background
       // tabs. This is what lets ~1k active students share one backend.
       const scr = screenRef.current;
-      const delay = document.hidden ? 8000 : scr === "chat" ? 1200 : scr === "waiting" ? 1800 : 6000;
+      const delay = document.hidden ? 15000 : scr === "chat" ? 1500 : scr === "waiting" ? 2000 : 8000;
       timer = setTimeout(loop, delay);
     };
     loop();

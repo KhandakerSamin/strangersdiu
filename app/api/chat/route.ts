@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   User, Chat, Gender, Pref,
-  getUser, saveUser, getChat, saveChat, onlineCount, waitingUsers,
+  getUser, saveUser, getChat, saveChat, onlineCount, waitingUsers, getChatAndUser,
   addReport, addFeedback, withLock, withKeyLock, rateLimit,
 } from "@/lib/store";
 import { filterMessage } from "@/lib/filter";
@@ -77,8 +77,8 @@ async function stateFor(me: User) {
   let chat: Chat | null = null;
   let partner: User | null = null;
   if (me.chatId) {
-    chat = await getChat(me.chatId);
-    if (chat && !chat.ended && me.partnerId) partner = await getUser(me.partnerId);
+    [chat, partner] = await getChatAndUser(me.chatId, me.partnerId);
+    if (!chat || chat.ended) partner = null;
   }
   const partnerAwayMs = partner ? now() - partner.lastSeen : 0;
   const myCount = chat ? chat.messages.filter((m) => m.from === me.id).length : 0;
@@ -148,7 +148,8 @@ export async function POST(req: NextRequest) {
     // action: [per-user per minute, per-IP per minute]
     send: [30, 3000], join: [12, 1200], next: [20, 2000], react: [40, 4000],
     report: [5, 500], feedback: [5, 500], friend: [10, 1000], block: [10, 1000],
-    typing: [60, 2000], poll: [90, 6000],
+    // poll/typing are throttled by the client interval + lastSeen check,
+    // not Redis counters, to protect the free-tier command quota.
   };
   const lim = limits[action];
   if (lim) {
@@ -177,7 +178,9 @@ export async function POST(req: NextRequest) {
         bannedUntil: 0, lastEndedChatId: null, lastEndReason: null,
       };
     }
+    const prevSeen = me.lastSeen;
     me.lastSeen = now();
+    const presenceFresh = action === "poll" && now() - prevSeen < 6000;
 
     if (me.bannedUntil > now() && action !== "poll") {
       await saveUser(me);
@@ -315,7 +318,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    await saveUser(me);
+    if (!presenceFresh) await saveUser(me);
     return NextResponse.json(await stateFor(me));
   };
 

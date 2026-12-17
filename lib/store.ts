@@ -70,6 +70,19 @@ async function redis(command: (string | number)[]): Promise<any> {
   return data.result;
 }
 
+// Run several Redis commands in ONE round trip (matters at 1k users).
+async function pipeline(commands: (string | number)[][]): Promise<any[]> {
+  const res = await fetch(`${REDIS_URL}/pipeline`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${REDIS_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify(commands),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`Redis pipeline error ${res.status}`);
+  const data = await res.json();
+  return data.map((d: any) => d.result);
+}
+
 // In-memory fallback (kept on globalThis so dev hot-reloads keep state).
 const g = globalThis as any;
 if (!g.__sdStore) g.__sdStore = { users: new Map(), chats: new Map(), reports: [] as any[] };
@@ -85,17 +98,59 @@ export async function getUser(id: string): Promise<User | null> {
 
 export async function saveUser(u: User): Promise<void> {
   if (usingRedis) {
-    await redis(["SET", `sd:user:${u.id}`, JSON.stringify(u), "EX", 86400]);
-    await redis(["SADD", "sd:users", u.id]);
+    // Presence + waiting-queue indexes keep online count and matching O(1)-ish
+    // instead of scanning every user on every poll.
+    const cmds: (string | number)[][] = [
+      ["SET", `sd:user:${u.id}`, JSON.stringify(u), "EX", 86400],
+      ["ZADD", "sd:presence", u.lastSeen, u.id],
+    ];
+    if (u.status === "waiting") cmds.push(["ZADD", "sd:waiting", u.waitSince ?? u.lastSeen, u.id]);
+    else cmds.push(["ZREM", "sd:waiting", u.id]);
+    await pipeline(cmds);
     return;
   }
   mem.users.set(u.id, u);
 }
 
+export async function onlineCount(windowMs: number): Promise<number> {
+  const cutoff = Date.now() - windowMs;
+  if (usingRedis) {
+    const [, count] = await pipeline([
+      ["ZREMRANGEBYSCORE", "sd:presence", "-inf", cutoff],
+      ["ZCARD", "sd:presence"],
+    ]);
+    return Number(count) || 0;
+  }
+  return [...mem.users.values()].filter((u: User) => u.lastSeen >= cutoff).length;
+}
+
+export async function waitingUsers(limit = 30): Promise<User[]> {
+  if (usingRedis) {
+    const ids: string[] = (await redis(["ZRANGE", "sd:waiting", 0, limit - 1])) ?? [];
+    if (!ids.length) return [];
+    const raws: (string | null)[] = await redis(["MGET", ...ids.map((id) => `sd:user:${id}`)]);
+    const users: User[] = [];
+    const stale: string[] = [];
+    raws.forEach((raw, i) => {
+      if (raw) users.push(JSON.parse(raw) as User);
+      else stale.push(ids[i]);
+    });
+    if (stale.length) await redis(["ZREM", "sd:waiting", ...stale]);
+    return users;
+  }
+  return [...mem.users.values()]
+    .filter((u: User) => u.status === "waiting")
+    .sort((a: User, b: User) => (a.waitSince ?? 0) - (b.waitSince ?? 0))
+    .slice(0, limit);
+}
+
 export async function deleteUser(id: string): Promise<void> {
   if (usingRedis) {
-    await redis(["DEL", `sd:user:${id}`]);
-    await redis(["SREM", "sd:users", id]);
+    await pipeline([
+      ["DEL", `sd:user:${id}`],
+      ["ZREM", "sd:presence", id],
+      ["ZREM", "sd:waiting", id],
+    ]);
     return;
   }
   mem.users.delete(id);
@@ -149,29 +204,36 @@ export async function addFeedback(f: any): Promise<void> {
   mem.reports.unshift({ feedback: f });
 }
 
-// Serialize mutations so two requests cannot match the same person twice.
-let chain: Promise<any> = Promise.resolve();
-export function withLock<T>(fn: () => Promise<T>): Promise<T> {
-  if (usingRedis) return withRedisLock(fn);
-  const run = chain.then(fn, fn);
-  chain = run.catch(() => {});
+// Per-key locks: matching is serialized globally (so nobody is matched
+// twice), each chat is serialized on its own key, and polls run in parallel.
+// One global lock for everything would cap the site at a few dozen users.
+const chains = new Map<string, Promise<any>>();
+export function withKeyLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  if (usingRedis) return withRedisLock(key, fn);
+  const prev = chains.get(key) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  chains.set(key, run.catch(() => {}));
   return run;
 }
+export function withLock<T>(fn: () => Promise<T>): Promise<T> {
+  return withKeyLock("match", fn);
+}
 
-async function withRedisLock<T>(fn: () => Promise<T>): Promise<T> {
+async function withRedisLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const lockKey = `sd:lock:${key}`;
   const token = Math.random().toString(36).slice(2);
   const start = Date.now();
   while (Date.now() - start < 4000) {
-    const ok = await redis(["SET", "sd:lock", token, "NX", "PX", 5000]);
+    const ok = await redis(["SET", lockKey, token, "NX", "PX", 5000]);
     if (ok === "OK") {
       try {
         return await fn();
       } finally {
-        const cur = await redis(["GET", "sd:lock"]);
-        if (cur === token) await redis(["DEL", "sd:lock"]);
+        const cur = await redis(["GET", lockKey]);
+        if (cur === token) await redis(["DEL", lockKey]);
       }
     }
-    await new Promise((r) => setTimeout(r, 60));
+    await new Promise((r) => setTimeout(r, 40 + Math.random() * 60));
   }
   return fn(); // never block a student forever because of the lock
 }

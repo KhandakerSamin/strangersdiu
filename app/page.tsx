@@ -269,9 +269,19 @@ export default function Page() {
       }
       if (pendingRef.current.length) flushQueue();
     };
-    tick();
-    const iv = setInterval(tick, 1400);
-    return () => clearInterval(iv);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const loop = async () => {
+      await tick();
+      if (stopped) return;
+      // Poll fast only while chatting; slow on home/idle and in background
+      // tabs. This is what lets ~1k active students share one backend.
+      const scr = screenRef.current;
+      const delay = document.hidden ? 8000 : scr === "chat" ? 1200 : scr === "waiting" ? 1800 : 6000;
+      timer = setTimeout(loop, delay);
+    };
+    loop();
+    return () => { stopped = true; clearTimeout(timer); };
   }, [api, flushQueue]);
 
   const messages: any[] = server?.chat?.messages ?? [];

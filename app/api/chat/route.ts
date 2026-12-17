@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   User, Chat, Gender, Pref,
-  getUser, saveUser, deleteUser, allUsers, getChat, saveChat,
-  addReport, addFeedback, withLock, rateLimit,
+  getUser, saveUser, getChat, saveChat, onlineCount, waitingUsers,
+  addReport, addFeedback, withLock, withKeyLock, rateLimit,
 } from "@/lib/store";
 import { filterMessage } from "@/lib/filter";
 
@@ -30,10 +30,8 @@ function compatible(a: User, b: User): boolean {
 }
 
 async function tryMatch(me: User): Promise<boolean> {
-  const users = await allUsers();
-  const candidates = users
-    .filter((u) => u.status === "waiting" && now() - u.lastSeen < WAITING_STALE_MS)
-    .sort((x, y) => (x.waitSince ?? 0) - (y.waitSince ?? 0));
+  const candidates = (await waitingUsers(30))
+    .filter((u) => u.status === "waiting" && now() - u.lastSeen < WAITING_STALE_MS);
   for (const other of candidates) {
     if (!compatible(me, other)) continue;
     const chat: Chat = {
@@ -75,8 +73,7 @@ async function endChat(me: User, reason: string): Promise<void> {
 }
 
 async function stateFor(me: User) {
-  const users = await allUsers();
-  const online = users.filter((u) => now() - u.lastSeen < 30_000).length;
+  const online = await onlineCount(30_000);
   let chat: Chat | null = null;
   let partner: User | null = null;
   if (me.chatId) {
@@ -149,8 +146,8 @@ export async function POST(req: NextRequest) {
   const ip = (req.headers.get("x-forwarded-for") ?? "unknown").split(",")[0].trim().slice(0, 45);
   const limits: Record<string, [number, number]> = {
     // action: [per-user per minute, per-IP per minute]
-    send: [30, 600], join: [12, 240], next: [20, 400], react: [40, 800],
-    report: [5, 100], feedback: [5, 100], friend: [10, 200], block: [10, 200],
+    send: [30, 3000], join: [12, 1200], next: [20, 2000], react: [40, 4000],
+    report: [5, 500], feedback: [5, 500], friend: [10, 1000], block: [10, 1000],
     typing: [60, 2000], poll: [90, 6000],
   };
   const lim = limits[action];
@@ -164,7 +161,7 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  return withLock(async () => {
+  const run = async () => {
     let me = await getUser(userId);
 
     if (action === "feedback") {
@@ -304,19 +301,29 @@ export async function POST(req: NextRequest) {
           }
         }
         // Keep trying to match while waiting (partner may have just arrived).
-        if (me.status === "waiting") await tryMatch(me);
+        if (me.status === "waiting") {
+          await withLock(async () => {
+            const fresh = await getUser(me!.id);
+            if (fresh && fresh.status === "waiting") {
+              fresh.lastSeen = now();
+              await saveUser(fresh);
+              if (await tryMatch(fresh)) Object.assign(me!, fresh);
+            } else if (fresh) Object.assign(me!, fresh);
+          });
+        }
         break;
       }
     }
 
     await saveUser(me);
-    // Light cleanup of very stale idle users.
-    if (Math.random() < 0.02) {
-      const users = await allUsers();
-      for (const u of users) {
-        if (u.status !== "chatting" && now() - u.lastSeen > 3600_000) await deleteUser(u.id);
-      }
-    }
     return NextResponse.json(await stateFor(me));
-  });
+  };
+
+  // Only matching and same-chat writes are serialized; polls run in parallel.
+  if (action === "join" || action === "next" || action === "expand") return withLock(run);
+  if (["send", "react", "friend", "end", "block", "report"].includes(action)) {
+    const peek = await getUser(userId);
+    if (peek?.chatId) return withKeyLock(`chat:${peek.chatId}`, run);
+  }
+  return run();
 }

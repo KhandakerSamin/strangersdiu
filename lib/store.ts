@@ -1,6 +1,8 @@
 // Storage layer for StrangersDIU.
-// - With UPSTASH_REDIS_REST_URL/TOKEN set (recommended on Vercel): shared Redis,
+// - With Redis REST env vars set (recommended on Vercel): shared Redis,
 //   so matching/chat survive across serverless instances and unstable networks.
+//   Accepts UPSTASH_REDIS_REST_URL/TOKEN (Upstash console) and
+//   KV_REST_API_URL/TOKEN (names the Vercel Marketplace integration sets).
 // - Without them: in-memory fallback for local development and small demos.
 
 export type Gender = "male" | "female";
@@ -34,7 +36,7 @@ export interface Message {
   blurred: boolean;
   linkWarning: boolean;
   reaction: string | null;
-  replyTo: { id: string; text: string } | null;
+  replyTo: { id: string; text: string; mine?: boolean } | null;
 }
 
 export interface Chat {
@@ -49,8 +51,8 @@ export interface Chat {
   friends: boolean;
 }
 
-const REDIS_URL = process.env.UPSTASH_REDIS_REST_URL;
-const REDIS_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN;
+const REDIS_URL = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
+const REDIS_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
 export const usingRedis = Boolean(REDIS_URL && REDIS_TOKEN);
 
 async function redis(command: (string | number)[]): Promise<any> {
@@ -172,4 +174,23 @@ async function withRedisLock<T>(fn: () => Promise<T>): Promise<T> {
     await new Promise((r) => setTimeout(r, 60));
   }
   return fn(); // never block a student forever because of the lock
+}
+
+// Fixed-window rate limiter (per key). Redis-backed when configured so the
+// limit holds across serverless instances; in-memory otherwise.
+export async function rateLimit(key: string, limit: number, windowSec: number): Promise<boolean> {
+  const bucket = Math.floor(Date.now() / (windowSec * 1000));
+  const k = `sd:rl:${key}:${bucket}`;
+  if (usingRedis) {
+    const count = await redis(["INCR", k]);
+    if (count === 1) await redis(["EXPIRE", k, windowSec + 5]);
+    return count <= limit;
+  }
+  if (!mem.rates) mem.rates = new Map();
+  const cur = (mem.rates.get(k) ?? 0) + 1;
+  mem.rates.set(k, cur);
+  if (mem.rates.size > 5000) {
+    for (const key2 of mem.rates.keys()) if (!key2.endsWith(`:${bucket}`)) mem.rates.delete(key2);
+  }
+  return cur <= limit;
 }

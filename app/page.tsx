@@ -188,8 +188,9 @@ export default function Page() {
   const lastTypingRef = useRef(0);
   const pressTimerRef = useRef<any>(null);
   const dragRef = useRef<{ id: string; startX: number; startY: number; dx: number; mine: boolean } | null>(null);
-  const [dragDx, setDragDx] = useState<Record<string, number>>({});
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const wrapRefs = useRef<Record<string, HTMLDivElement | null>>({});
   screenRef.current = screen;
   pendingRef.current = pending;
 
@@ -324,6 +325,7 @@ export default function Page() {
   // Long-press a message -> Facebook-style reaction bar.
   // Swipe right on a stranger's message / swipe left on your own -> reply.
   function msgPointerDown(e: React.PointerEvent, m: any) {
+    try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch {}
     dragRef.current = { id: m.id, startX: e.clientX, startY: e.clientY, dx: 0, mine: m.mine };
     clearTimeout(pressTimerRef.current);
     pressTimerRef.current = setTimeout(() => {
@@ -337,19 +339,34 @@ export default function Page() {
     const dx = e.clientX - d.startX;
     const dy = e.clientY - d.startY;
     if (Math.abs(dx) > 10 || Math.abs(dy) > 14) clearTimeout(pressTimerRef.current);
-    if (Math.abs(dy) > Math.abs(dx) * 1.4) return; // vertical scroll wins
-    const clamped = m.mine ? Math.max(-84, Math.min(0, dx)) : Math.min(84, Math.max(0, dx));
+    if (Math.abs(dy) > Math.abs(dx) * 1.4 && Math.abs(d.dx) < 6) return; // vertical scroll wins
+    // Resistance past the trigger point, like Messenger.
+    const raw = m.mine ? Math.min(0, dx) : Math.max(0, dx);
+    const clamped = Math.sign(raw) * Math.min(84, Math.abs(raw) * (Math.abs(raw) > 54 ? 0.55 : 1));
     d.dx = clamped;
-    setDragDx((prev) => ({ ...prev, [m.id]: clamped }));
+    const el = wrapRefs.current[m.id];
+    if (el) {
+      el.style.transition = "none";
+      el.style.transform = `translateX(${clamped}px)`;
+      const hint = el.querySelector<HTMLElement>(".swipe-hint");
+      if (hint) hint.style.opacity = String(Math.min(1, Math.abs(clamped) / 54));
+    }
   }
   function msgPointerUp(m: any) {
     clearTimeout(pressTimerRef.current);
     const d = dragRef.current;
     dragRef.current = null;
-    setDragDx((prev) => ({ ...prev, [m.id]: 0 }));
-    if (d && Math.abs(d.dx) >= 54) {
+    const el = wrapRefs.current[m.id];
+    if (el) {
+      el.style.transition = "transform .28s cubic-bezier(.2,.9,.25,1.15)";
+      el.style.transform = "translateX(0px)";
+      const hint = el.querySelector<HTMLElement>(".swipe-hint");
+      if (hint) hint.style.opacity = "0";
+    }
+    if (d && Math.abs(d.dx) >= 40) {
       setReplyTo(m);
       if (navigator.vibrate) navigator.vibrate(20);
+      setTimeout(() => inputRef.current?.focus(), 60);
     }
   }
 
@@ -377,7 +394,7 @@ export default function Page() {
     const msg = {
       clientId: Math.random().toString(36).slice(2) + Date.now().toString(36),
       text: clean.slice(0, 1000),
-      replyTo: replyTo ? { id: replyTo.id, text: replyTo.text } : null,
+      replyTo: replyTo ? { id: replyTo.id, text: replyTo.text, mine: Boolean(replyTo.mine) } : null,
       ts: Date.now(),
     };
     setReplyTo(null);
@@ -568,14 +585,14 @@ export default function Page() {
             <LogoTile size={38} />
             <div className="who">
               <b>Chatting with a {partner?.gender ? `${partner.gender} ` : "DIU "}stranger</b>
-              <span>{partner?.reconnecting ? "Partner's network is weak…" : partner?.typing ? "Typing…" : <><span className="dot inline-dot" /> <b style={{ color: "var(--green)" }}>{online} online now</b> · anonymous</>}</span>
+              <span className="online-line">{partner?.reconnecting ? "Partner's network is weak…" : partner?.typing ? "Typing…" : <><span className="dot inline-dot" /><b>{online} online</b><span className="online-sep">·</span>anonymous</>}</span>
             </div>
             {partner?.gender ? (
               <span className="gender-pill">{partner.gender === "female" ? <Venus size={14} /> : <Mars size={14} />} {partner.gender === "female" ? "Female" : "Male"}</span>
             ) : (
               <span className="gender-pill"><EyeOff size={14} /> Gender hidden</span>
             )}
-            <button className="iconbtn" aria-label="Chat menu" onClick={() => setSheet("menu")}><Menu size={21} /></button>
+            <button className="iconbtn plain" aria-label="Chat menu" onClick={() => setSheet("menu")}><Menu size={23} /></button>
           </div>
 
           {netIssue && (
@@ -632,18 +649,21 @@ export default function Page() {
                 <div className={`row ${m.mine ? "me" : "them"}`}>
                   <div
                     className="bubble-wrap"
-                    style={{ transform: `translateX(${dragDx[m.id] ?? 0}px)` }}
+                    ref={(el) => { wrapRefs.current[m.id] = el; }}
                     onPointerDown={(e) => msgPointerDown(e, m)}
                     onPointerMove={(e) => msgPointerMove(e, m)}
                     onPointerUp={() => msgPointerUp(m)}
                     onPointerCancel={() => msgPointerUp(m)}
                     onContextMenu={(e) => { e.preventDefault(); setActiveMsg(m.id); }}
                   >
-                    {(dragDx[m.id] ?? 0) !== 0 && (
-                      <span className={`swipe-hint ${m.mine ? "right" : "left"}`}><Reply size={18} /></span>
-                    )}
+                    <span className={`swipe-hint ${m.mine ? "right" : "left"}`} style={{ opacity: 0 }}><Reply size={18} /></span>
                     <div className="bubble">
-                      {m.replyTo && <div className="quote">{m.replyTo.text}</div>}
+                      {m.replyTo && (
+                        <div className="quote">
+                          <b>{m.replyTo.mine ? "You" : "Stranger"}</b>
+                          <span>{m.replyTo.text}</span>
+                        </div>
+                      )}
                       {m.blurred && !m.mine && !revealed[m.id] ? (
                         <>
                           <span className="blurred">{m.text}</span>
@@ -725,6 +745,7 @@ export default function Page() {
               <Dices size={22} />
             </button>
             <textarea
+              ref={inputRef}
               value={input}
               rows={1}
               placeholder="Type a message…"

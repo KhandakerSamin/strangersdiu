@@ -355,3 +355,51 @@ html, body { overscroll-behavior: none; }
 .wrap.chat-mode .chat-shell { flex: 1; height: auto; min-height: 0; }
 .wrap.chat-mode .messages { min-height: 0; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .wrap.chat-mode .chat-head, .wrap.chat-mode .composer { flex: none; }
+
+/* ===== v6: clean online line, minimal menu, beautiful replies ===== */
+.chat-head { padding: 8px 8px 8px 12px; gap: 10px; }
+.chat-head .who b { font-size: 15.5px; }
+.online-line {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 13px; color: var(--muted); white-space: nowrap; margin-top: 2px;
+}
+.online-line .dot { width: 8px; height: 8px; box-shadow: none; flex: none; }
+.online-line b { color: var(--green); font-weight: 750; font-size: 13px; }
+.online-sep { opacity: .6; }
+.iconbtn.plain { border: none; background: transparent; box-shadow: none; }
+.iconbtn.plain:active { background: var(--green-tint); }
+
+/* Minimal sheet: no boxy cards, just clean rows */
+.sheet { max-width: 520px; padding: 18px 10px calc(14px + env(safe-area-inset-bottom)); border-radius: 26px 26px 0 0; }
+@media (min-width: 640px) { .sheet { border-radius: 26px; padding: 20px 12px 16px; } }
+.sheet h2 { font-size: 17px; padding: 2px 12px 8px; margin: 0; }
+.sheet p, .sheet li { padding-left: 12px; padding-right: 12px; }
+.menu-item {
+  border: none; background: transparent; border-radius: 14px;
+  padding: 13px 12px; margin-top: 0; font-size: 15.5px; font-weight: 600; gap: 13px;
+}
+.menu-item:active, .menu-item:hover { background: var(--green-tint); }
+.menu-item.danger { background: transparent; color: var(--danger-ink); }
+.menu-item.danger:active, .menu-item.danger:hover { background: var(--danger-bg); }
+.sheet .ghostbtn { margin-top: 6px; }
+
+/* Reply quote inside bubble: soft inset, no harsh box */
+.bubble .quote {
+  border-left: none; border-radius: 13px; padding: 7px 11px; margin: -2px -4px 7px;
+  background: rgba(20, 83, 45, .08); opacity: 1; font-size: 13.5px; line-height: 1.4;
+}
+.row.me .bubble .quote { background: rgba(247, 245, 239, .16); }
+.bubble .quote b { display: block; font-size: 12px; font-weight: 800; color: var(--green); margin-bottom: 1px; }
+.row.me .bubble .quote b { color: #bfe3cd; }
+.bubble .quote span {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; opacity: .88;
+}
+.bubble-wrap { will-change: transform; }
+.swipe-hint { transition: opacity .12s ease; pointer-events: none; }
+
+/* Tighter, balanced chat spacing */
+.messages { padding: 12px 2px 8px; }
+.row { margin: 2px 0; }
+.composer { padding: 7px; gap: 7px; }
+.icebreakers { padding: 4px 2px 8px; }

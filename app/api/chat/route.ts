@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   User, Chat, Gender, Pref,
   getUser, saveUser, deleteUser, allUsers, getChat, saveChat,
-  addReport, addFeedback, withLock,
+  addReport, addFeedback, withLock, rateLimit,
 } from "@/lib/store";
 import { filterMessage } from "@/lib/filter";
 
@@ -132,11 +132,37 @@ async function stateFor(me: User) {
   };
 }
 
+const ACTIONS = new Set(["join", "expand", "cancelWait", "send", "typing", "react", "friend", "next", "end", "block", "report", "poll", "feedback"]);
+
 export async function POST(req: NextRequest) {
+  // Reject oversized payloads before parsing (brute-force / abuse guard).
+  const len = Number(req.headers.get("content-length") ?? 0);
+  if (len > 8192) return NextResponse.json({ ok: false, error: "too large" }, { status: 413 });
   const body = await req.json().catch(() => ({}));
   const action = String(body.action ?? "");
   const userId = String(body.userId ?? "").slice(0, 64);
-  if (!userId) return NextResponse.json({ ok: false, error: "missing user" }, { status: 400 });
+  if (!ACTIONS.has(action)) return NextResponse.json({ ok: false, error: "bad action" }, { status: 400 });
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(userId)) return NextResponse.json({ ok: false, error: "missing user" }, { status: 400 });
+
+  // Rate limits. Per-user limits stop one device flooding; per-IP limits are
+  // generous because a whole campus can share one NAT address.
+  const ip = (req.headers.get("x-forwarded-for") ?? "unknown").split(",")[0].trim().slice(0, 45);
+  const limits: Record<string, [number, number]> = {
+    // action: [per-user per minute, per-IP per minute]
+    send: [30, 600], join: [12, 240], next: [20, 400], react: [40, 800],
+    report: [5, 100], feedback: [5, 100], friend: [10, 200], block: [10, 200],
+    typing: [60, 2000], poll: [90, 6000],
+  };
+  const lim = limits[action];
+  if (lim) {
+    const [userOk, ipOk] = await Promise.all([
+      rateLimit(`u:${action}:${userId}`, lim[0], 60),
+      rateLimit(`ip:${action}:${ip}`, lim[1], 60),
+    ]);
+    if (!userOk || !ipOk) {
+      return NextResponse.json({ ok: false, error: "slow down", rateLimited: true }, { status: 429 });
+    }
+  }
 
   return withLock(async () => {
     let me = await getUser(userId);
@@ -193,6 +219,7 @@ export async function POST(req: NextRequest) {
         const partnerCount = chat.messages.length - myCount;
         const f = filterMessage(String(body.text ?? ""), myCount >= 10 && partnerCount >= 10);
         if (!f.text.trim()) break;
+        if (chat.messages.length >= 1000) break;
         if (f.violation) {
           me.strikes += 1;
           if (me.strikes >= 8) me.bannedUntil = now() + 30 * 86400_000;
@@ -204,7 +231,7 @@ export async function POST(req: NextRequest) {
           seen: false, blurred: f.blurred, linkWarning: f.linkWarning,
           reaction: null,
           replyTo: body.replyTo
-            ? { id: String(body.replyTo.id), text: String(body.replyTo.text).slice(0, 140) }
+            ? { id: String(body.replyTo.id).slice(0, 64), text: String(body.replyTo.text).slice(0, 140), mine: Boolean(body.replyTo.mine) }
             : null,
         });
         me.typingUntil = 0;

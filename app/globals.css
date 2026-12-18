@@ -45,10 +45,11 @@ body {
   background-image: radial-gradient(var(--line) 1px, transparent 1px);
   background-size: 22px 22px;
   color: var(--ink);
-  font-family: "Segoe UI", system-ui, -apple-system, Roboto, "Noto Sans", sans-serif;
+  font-family: var(--font-body), "Segoe UI", system-ui, -apple-system, Roboto, "Noto Sans", sans-serif;
   min-height: 100dvh;
 }
 button { font-family: inherit; cursor: pointer; }
+h1, h2, .brand .name, .startbtn, .loader-core { font-family: var(--font-display), var(--font-body), sans-serif; }
 .wrap { max-width: 760px; margin: 0 auto; padding: 14px 14px 28px; }
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 2px 12px; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -109,12 +110,74 @@ h2.title { margin: 0 0 6px; font-size: 24px; letter-spacing: -0.01em; }
 
 /* ---------- waiting ---------- */
 .waiting { text-align: center; padding: 44px 22px 30px; }
-.spinner {
-  width: 62px; height: 62px; margin: 0 auto 18px; border-radius: 50%;
-  border: 6px solid var(--green-tint); border-top-color: var(--green);
-  animation: spin 0.9s linear infinite;
+/* Minimal-crazy loader: two chat bubbles chase each other around the S,
+   squash-and-stretch as they fly, with soft ripple rings behind. */
+.loader { position: relative; width: 112px; height: 112px; margin: 2px auto 20px; }
+.loader .ripple {
+  position: absolute; inset: 14px; border-radius: 50%;
+  border: 2px solid var(--green); opacity: 0;
+  animation: ripple 2.2s ease-out infinite;
 }
-@keyframes spin { to { transform: rotate(360deg); } }
+.loader .ripple.r2 { animation-delay: 1.1s; border-color: var(--gold); }
+@keyframes ripple {
+  0% { transform: scale(.55); opacity: .45; }
+  70% { opacity: .12; }
+  100% { transform: scale(1.25); opacity: 0; }
+}
+.loader .orbit {
+  position: absolute; inset: 0;
+  animation: orbit 1.7s cubic-bezier(.65,.05,.35,.95) infinite;
+}
+@keyframes orbit {
+  0% { transform: rotate(0deg); }
+  55% { transform: rotate(215deg); }
+  100% { transform: rotate(360deg); }
+}
+.loader .bub {
+  position: absolute; left: 50%; width: 30px; height: 24px; margin-left: -15px;
+  border-radius: 12px 12px 12px 4px;
+}
+.loader .bub::after {
+  content: ""; position: absolute; left: 5px; bottom: -5px;
+  border: 6px solid transparent; border-top-color: inherit; border-left-color: inherit;
+  border-radius: 2px;
+}
+.loader .b1 { top: 2px; background: var(--green); color: var(--green); animation: squash 1.7s ease-in-out infinite; }
+.loader .b2 {
+  bottom: 2px; background: var(--gold); color: var(--gold);
+  border-radius: 12px 12px 4px 12px; transform: scaleX(-1);
+  animation: squash2 1.7s ease-in-out infinite;
+}
+@keyframes squash {
+  0%, 100% { transform: scale(1,1) rotate(0deg); }
+  30% { transform: scale(1.18,.82) rotate(-14deg); }
+  55% { transform: scale(.88,1.14) rotate(10deg); }
+  80% { transform: scale(1.1,.9) rotate(-6deg); }
+}
+@keyframes squash2 {
+  0%, 100% { transform: scale(-1,1) rotate(0deg); }
+  30% { transform: scale(-.88,1.14) rotate(-10deg); }
+  55% { transform: scale(-1.18,.82) rotate(14deg); }
+  80% { transform: scale(-.92,1.08) rotate(6deg); }
+}
+.loader-core {
+  position: absolute; left: 50%; top: 50%; width: 44px; height: 44px;
+  margin: -22px 0 0 -22px; border-radius: 14px;
+  background: var(--green); color: #f7f5ef;
+  display: grid; place-items: center;
+  font-size: 24px; font-weight: 900; letter-spacing: -.5px;
+  box-shadow: 0 8px 22px rgba(20,83,45,.28);
+  animation: corebob 1.7s ease-in-out infinite;
+}
+[data-theme="dark"] .loader-core { background: #1d6a3e; }
+@keyframes corebob {
+  0%, 100% { transform: translateY(0) rotate(-3deg) scale(1); }
+  50% { transform: translateY(-5px) rotate(3deg) scale(1.06); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .loader .orbit, .loader .bub, .loader-core, .loader .ripple { animation: none; }
+  .loader .ripple { opacity: .25; }
+}
 .waiting h2 { margin: 0 0 8px; font-size: 23px; }
 .waiting p { color: var(--muted); line-height: 1.6; margin: 0 auto; max-width: 440px; }
 

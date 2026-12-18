@@ -581,7 +581,11 @@ export default function Page() {
 
       {screen === "waiting" && (
         <div className="card waiting">
-          <div className="spinner" />
+          <div className="loader" role="status" aria-label="Finding a stranger">
+            <span className="ripple" /><span className="ripple r2" />
+            <span className="orbit"><i className="bub b1" /><i className="bub b2" /></span>
+            <span className="loader-core">S</span>
+          </div>
           <h2>Finding a DIU stranger for you…</h2>
           <p>Matching you with the next free DIU student. This usually takes a few seconds.</p>
           <p style={{ marginTop: 12 }}><span className="online-pill"><span className="dot" /> {online} online now</span></p>
